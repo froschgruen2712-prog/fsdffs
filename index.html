@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+    <meta charset="UTF-8">
+    <title>Smarte Spotify Gestensteuerung</title>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+
+    <style>
+        body { font-family: Arial, sans-serif; background: #181818; color: white; text-align: center; margin: 0; padding: 20px; }
+        button { background: #1DB954; color: white; border: none; padding: 15px 30px; font-size: 18px; border-radius: 25px; cursor: pointer; margin: 10px; font-weight: bold; }
+        button:hover { background: #1ed760; }
+        #webcam { transform: scaleX(-1); border-radius: 10px; background: #000; width: 320px; height: 240px; border: 3px solid #1DB954; margin-top: 20px; }
+        .status { font-size: 22px; margin: 15px; color: #1DB954; font-weight: bold; height: 30px; }
+        
+        /* Einstellungen für die Gesten */
+        .einstellungen { background: #282828; padding: 20px; border-radius: 10px; display: inline-block; text-align: left; margin-top: 20px; }
+        .einstellungs-zeile { margin-bottom: 10px; font-size: 16px; }
+        select { background: #333; color: white; border: 1px solid #1DB954; padding: 5px; border-radius: 5px; font-size: 16px; margin-left: 10px; }
+    </style>
+</head>
+<body>
+
+    <h1>🎵 Spotify Kamera-Steuerung</h1>
+    
+    <button id="loginBtn" onclick="loginWithSpotify()">1. Mit Spotify verbinden</button>
+    
+    <div id="appBereich" style="display:none;">
+        <div class="status" id="gestenStatus">Warte auf Kamera...</div>
+        <video id="webcam" autoplay playsinline></video>
+
+        <div class="einstellungen">
+            <h3>⚙️ Welche Geste macht was?</h3>
+            <div class="einstellungs-zeile">
+                🖐️ Flache Hand: 
+                <select id="geste-flach"><option value="nichts">Nichts</option><option value="pause" selected>Pause</option><option value="play">Play</option><option value="next">Nächstes Lied</option><option value="prev">Vorheriges Lied</option><option value="volUp">Lauter (+10%)</option><option value="volDown">Leiser (-10%)</option></select>
+            </div>
+            <div class="einstellungs-zeile">
+                ✊ Faust: 
+                <select id="geste-faust"><option value="nichts">Nichts</option><option value="pause">Pause</option><option value="play" selected>Play</option><option value="next">Nächstes Lied</option><option value="prev">Vorheriges Lied</option><option value="volUp">Lauter (+10%)</option><option value="volDown">Leiser (-10%)</option></select>
+            </div>
+            <div class="einstellungs-zeile">
+                ✌️ Peace-Zeichen: 
+                <select id="geste-peace"><option value="nichts">Nichts</option><option value="pause">Pause</option><option value="play">Play</option><option value="next" selected>Nächstes Lied</option><option value="prev">Vorheriges Lied</option><option value="volUp">Lauter (+10%)</option><option value="volDown">Leiser (-10%)</option></select>
+            </div>
+            <div class="einstellungs-zeile">
+                👍 Daumen hoch: 
+                <select id="geste-daumenHoch"><option value="nichts">Nichts</option><option value="pause">Pause</option><option value="play">Play</option><option value="next">Nächstes Lied</option><option value="prev">Vorheriges Lied</option><option value="volUp" selected>Lauter (+10%)</option><option value="volDown">Leiser (-10%)</option></select>
+            </div>
+            <div class="einstellungs-zeile">
+                👎 Daumen runter: 
+                <select id="geste-daumenRunter"><option value="nichts">Nichts</option><option value="pause">Pause</option><option value="play">Play</option><option value="next">Nächstes Lied</option><option value="prev">Vorheriges Lied</option><option value="volUp">Lauter (+10%)</option><option value="volDown" selected>Leiser (-10%)</option></select>
+            </div>
+            <div class="einstellungs-zeile">
+                👈 Zeigefinger (Eins): 
+                <select id="geste-eins"><option value="nichts">Nichts</option><option value="pause">Pause</option><option value="play">Play</option><option value="next">Nächstes Lied</option><option value="prev" selected>Vorheriges Lied</option><option value="volUp">Lauter (+10%)</option><option value="volDown">Leiser (-10%)</option></select>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // ==========================================
+        // 1. SPOTIFY VERBINDUNG & BEFEHLE
+        // ==========================================
+        
+        const CLIENT_ID = 'HIER_DEINE_CLIENT_ID_EINSETZEN'; // <--- WICHTIG: Hier deine ID rein!
+        
+        // Die Adresse, die du bei GitHub Pages oder im Dashboard eingerichtet hast:
+        const REDIRECT_URI = 'https://dein-benutzername.github.io/spotify-gesten/'; 
+        
+        let token = null;
+        let aktLautstaerke = 50; // Startwert für die Lautstärke
+        let cooldown = false;
+
+        function loginWithSpotify() {
+            const scopes = 'user-modify-playback-state user-read-playback-state';
+            window.location = `https://accounts.spotify.com/authorize?client_id=${CLIENT_ID}&redirect_uri=${encodeURIComponent(REDIRECT_URI)}&scope=${encodeURIComponent(scopes)}&response_type=token`;
+        }
+
+        const hash = window.location.hash.substring(1).split('&').reduce(function (initial, item) {
+            if (item) { var parts = item.split('='); initial[parts[0]] = decodeURIComponent(parts[1]); }
+            return initial;
+        }, {});
+        window.location.hash = "";
+
+        if (hash.access_token) {
+            token = hash.access_token;
+            document.getElementById('loginBtn').style.display = 'none';
+            document.getElementById('appBereich').style.display = 'block';
+            startKamera(); 
+        }
+
+        // HIER NEUE BEFEHLE HINZUFÜGEN:
+        // Wenn du später weitere Befehle brauchst, kannst du sie hier als "case" einbauen.
+        function spotifyBefehl(aktion) {
+            if (aktion === "nichts" || cooldown) return;
+            
+            cooldown = true;
+            setTimeout(() => { cooldown = false; }, 2000); // 2 Sekunden Pause zwischen jeder Geste
+
+            let url = '';
+            let methode = '';
+
+            switch(aktion) {
+                case 'play':    url = 'https://api.spotify.com/v1/me/player/play'; methode = 'PUT'; break;
+                case 'pause':   url = 'https://api.spotify.com/v1/me/player/pause'; methode = 'PUT'; break;
+                case 'next':    url = 'https://api.spotify.com/v1/me/player/next'; methode = 'POST'; break;
+                case 'prev':    url = 'https://api.spotify.com/v1/me/player/previous'; methode = 'POST'; break;
+                case 'volUp':   
+                    aktLautstaerke = Math.min(100, aktLautstaerke + 10);
+                    url = `https://api.spotify.com/v1/me/player/volume?volume_percent=${aktLautstaerke}`; 
+                    methode = 'PUT'; 
+                    break;
+                case 'volDown': 
+                    aktLautstaerke = Math.max(0, aktLautstaerke - 10);
+                    url = `https://api.spotify.com/v1/me/player/volume?volume_percent=${aktLautstaerke}`; 
+                    methode = 'PUT'; 
+                    break;
+            }
+
+            fetch(url, {
+                method: methode,
+                headers: { 'Authorization': 'Bearer ' + token }
+            }).catch(err => console.error("Spotify Fehler:", err));
+        }
+
+        // ==========================================
+        // 2. KAMERA & GESTENERKENNUNG
+        // ==========================================
+        const videoElement = document.getElementById('webcam');
+        const statusText = document.getElementById('gestenStatus');
+
+        function onResults(results) {
+            if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+                const lm = results.multiHandLandmarks[0]; // lm = Landmarks (Die 21 Punkte der Hand)
+                
+                // Prüfen, welche Finger nach oben zeigen
+                const zeigeFinger = lm[8].y < lm[6].y;
+                const mittelFinger = lm[12].y < lm[10].y;
+                const ringFinger = lm[16].y < lm[14].y;
+                const kleinerFinger = lm[20].y < lm[18].y;
+                const daumen = lm[4].y < lm[3].y; // Daumenspitze höher als das Gelenk
+
+                let erkannteGeste = "unbekannt";
+
+                // Gesten-Logik
+                if (zeigeFinger && mittelFinger && ringFinger && kleinerFinger) {
+                    erkannteGeste = "flach";
+                    statusText.innerText = "🖐️ Flache Hand erkannt";
+                } else if (!zeigeFinger && !mittelFinger && !ringFinger && !kleinerFinger && !daumen) {
+                    erkannteGeste = "faust";
+                    statusText.innerText = "✊ Faust erkannt";
+                } else if (zeigeFinger && mittelFinger && !ringFinger && !kleinerFinger) {
+                    erkannteGeste = "peace";
+                    statusText.innerText = "✌️ Peace-Zeichen erkannt";
+                } else if (!zeigeFinger && !mittelFinger && !ringFinger && !kleinerFinger && daumen) {
+                    erkannteGeste = "daumenHoch";
+                    statusText.innerText = "👍 Daumen hoch erkannt";
+                } else if (!zeigeFinger && !mittelFinger && !ringFinger && !kleinerFinger && lm[4].y > lm[2].y) {
+                    // Wenn der Daumen weit nach unten zeigt
+                    erkannteGeste = "daumenRunter";
+                    statusText.innerText = "👎 Daumen runter erkannt";
+                } else if (zeigeFinger && !mittelFinger && !ringFinger && !kleinerFinger) {
+                    erkannteGeste = "eins";
+                    statusText.innerText = "👈 Nur Zeigefinger erkannt";
+                }
+
+                // Befehl aus dem Dropdown-Menü der erkannten Geste ablesen und an Spotify senden
+                if (erkannteGeste !== "unbekannt") {
+                    const ausgewaehlteAktion = document.getElementById('geste-' + erkannteGeste).value;
+                    spotifyBefehl(ausgewaehlteAktion);
+                }
+
+            } else {
+                statusText.innerText = "Keine Hand zu sehen...";
+            }
+        }
+
+        const hands = new Hands({ locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}` });
+        hands.setOptions({ maxNumHands: 1, minDetectionConfidence: 0.7, minTrackingConfidence: 0.7 });
+        hands.onResults(onResults);
+
+        function startKamera() {
+            const camera = new Camera(videoElement, {
+                onFrame: async () => { await hands.send({ image: videoElement }); },
+                width: 320, height: 240
+            });
+            camera.start();
+        }
+    </script>
+</body>
+</html>
